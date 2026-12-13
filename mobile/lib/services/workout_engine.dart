@@ -11,6 +11,17 @@ enum FormStatus { good, anomaly, neutral }
 class WorkoutEngine extends ChangeNotifier {
   final ExerciseModel exercise;
   final UserModel? user;
+  final int? targetReps;
+  final VoidCallback? onTargetRepsReached;
+
+  bool _targetReachedNotified = false;
+
+  AgeWorkoutProfile get ageProfile => AgeWorkoutProfile.fromAge(user?.effectiveAge);
+  double get effectiveMaxTorsoSway => ageProfile.adjustedMaxTorsoSway(exercise.maxTorsoSwayAngle);
+
+  bool get hasTargetReps => targetReps != null && targetReps! > 0;
+  bool get isTargetReached => hasTargetReps && _validReps >= targetReps!;
+  double get targetProgress => hasTargetReps ? (_validReps / targetReps!).clamp(0.0, 1.0) : 0.0;
 
   WorkoutState _state = WorkoutState.idle;
   WorkoutState get state => _state;
@@ -74,11 +85,26 @@ class WorkoutEngine extends ChangeNotifier {
   WorkoutEngine({
     required this.exercise,
     this.user,
+    this.targetReps,
+    this.onTargetRepsReached,
   });
+
+  void _checkTargetReached() {
+    if (_state == WorkoutState.active &&
+        hasTargetReps &&
+        !_targetReachedNotified &&
+        _validReps >= targetReps!) {
+      _targetReachedNotified = true;
+      _formStatus = FormStatus.good;
+      _feedbackMessage = 'Target $targetReps repetisi sah tercapai! Mengakhiri sesi...';
+      onTargetRepsReached?.call();
+    }
+  }
 
   // Mulai Sesi Latihan
   void start() {
     if (_state == WorkoutState.active) return;
+    _targetReachedNotified = false;
     _state = WorkoutState.active;
     _startedAt = DateTime.now();
     _formStatus = FormStatus.good;
@@ -153,6 +179,7 @@ class WorkoutEngine extends ChangeNotifier {
       _validReps++;
       _formStatus = FormStatus.good;
       _feedbackMessage = 'Repetisi #$repNum Sah! Bentuk gerakan sangat baik.';
+      _checkTargetReached();
     } else {
       _anomalyReps++;
       _formStatus = FormStatus.anomaly;
@@ -216,14 +243,92 @@ class WorkoutEngine extends ChangeNotifier {
     _currentElbowAngle = elbowAngle;
     _currentTorsoSwayAngle = swayAngle;
 
-    if (swayAngle > exercise.maxTorsoSwayAngle) {
+    if (swayAngle > effectiveMaxTorsoSway) {
       _formStatus = FormStatus.anomaly;
-      _feedbackMessage = 'PERINGATAN: Tubuh mulai mengayun (${swayAngle.toStringAsFixed(1)}°)';
+      _feedbackMessage = 'PERINGATAN: Tubuh mulai mengayun (${swayAngle.toStringAsFixed(1)}° > ${effectiveMaxTorsoSway.toInt()}°)';
     } else {
       _formStatus = FormStatus.good;
       _feedbackMessage = 'Postur stabil. Lanjutkan angkatan.';
     }
 
+    notifyListeners();
+  }
+
+  /// Memperbarui status indikator form & teks umpan balik secara langsung (dipakai WorkoutController)
+  void setFeedbackStatus({
+    required FormStatus status,
+    required String message,
+    bool notify = true,
+  }) {
+    _formStatus = status;
+    _feedbackMessage = message;
+    if (notify) {
+      notifyListeners();
+    }
+  }
+
+  /// Menyinkronkan hitungan repetisi dari perangkat BLE pada Mode Uji Alat Mandiri
+  void syncStandaloneBleCounters({
+    required int validCount,
+    required int invalidCount,
+    bool notify = true,
+  }) {
+    _validReps = validCount;
+    _anomalyReps = invalidCount;
+    _checkTargetReached();
+    if (notify) {
+      notifyListeners();
+    }
+  }
+
+  /// Menambahkan log repetisi ke daftar riwayat sesi tanpa mengubah counter (jika sudah disinkronkan dari BLE)
+  void appendRepetitionLog({
+    required bool isValid,
+    String? anomalyReason,
+    double? peakJointAngle,
+    double? bodySwayAngle,
+    double? peakAcceleration,
+    double? durationSeconds,
+    double? imuConfidence,
+    double? poseConfidence,
+    bool incrementCounters = true,
+    String? customFeedback,
+  }) {
+    if (_state != WorkoutState.active) return;
+
+    final repNum = _repetitions.length + 1;
+    final telemetry = RepetitionTelemetry(
+      repNumber: repNum,
+      isValid: isValid,
+      anomalyReason: anomalyReason,
+      peakJointAngle: peakJointAngle,
+      bodySwayAngle: bodySwayAngle,
+      peakAcceleration: peakAcceleration,
+      durationSeconds: durationSeconds,
+      imuConfidenceScore: imuConfidence,
+      poseConfidenceScore: poseConfidence,
+    );
+
+    _repetitions.add(telemetry);
+
+    if (incrementCounters) {
+      if (isValid) {
+        _validReps++;
+      } else {
+        _anomalyReps++;
+      }
+    }
+
+    _formStatus = isValid ? FormStatus.good : FormStatus.anomaly;
+    if (customFeedback != null) {
+      _feedbackMessage = customFeedback;
+    } else if (isValid) {
+      _feedbackMessage = 'Repetisi #$repNum Sah! Gerakan stabil & rentang penuh.';
+    } else {
+      _feedbackMessage = anomalyReason ?? 'Anomali #$repNum terdeteksi.';
+    }
+
+    _checkTargetReached();
     notifyListeners();
   }
 

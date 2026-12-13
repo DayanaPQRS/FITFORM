@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/user_model.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
+import '../services/workout_analytics_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/fitform_logo.dart';
 import 'home_screen.dart';
@@ -101,6 +102,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               setState(() {
                 _currentIndex = index;
               });
+              // Auto-refresh data Riwayat & Statistik ketika tab dibuka
+              if (index == 1 || index == 2) {
+                WorkoutAnalyticsService.notifyDataChanged();
+              }
             },
             destinations: const [
               NavigationDestination(
@@ -155,15 +160,33 @@ class _HistoryTabState extends State<_HistoryTab> {
   @override
   void initState() {
     super.initState();
+    WorkoutAnalyticsService.revision.addListener(_onDataRevisionChanged);
     _loadSessions();
   }
 
-  Future<void> _loadSessions() async {
-    setState(() => _isLoading = true);
-    final data = await _apiService.getWorkoutSessions();
+  @override
+  void dispose() {
+    WorkoutAnalyticsService.revision.removeListener(_onDataRevisionChanged);
+    super.dispose();
+  }
+
+  void _onDataRevisionChanged() {
+    if (mounted) {
+      _loadSessions(silent: true);
+    }
+  }
+
+  Future<void> _loadSessions({bool silent = false}) async {
+    if (!silent) {
+      setState(() => _isLoading = true);
+    }
+    final merged = await WorkoutAnalyticsService.getMergedSessions(
+      userId: widget.user.id,
+      apiService: _apiService,
+    );
     if (mounted) {
       setState(() {
-        _sessions = data;
+        _sessions = merged.sessions;
         _isLoading = false;
       });
     }
@@ -190,7 +213,7 @@ class _HistoryTabState extends State<_HistoryTab> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh, color: AppColors.spinachGreenLight),
-            onPressed: _loadSessions,
+            onPressed: () => _loadSessions(),
           ),
         ],
       ),
@@ -221,7 +244,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                     ),
                   )
                 : RefreshIndicator(
-                    onRefresh: _loadSessions,
+                    onRefresh: () => _loadSessions(silent: true),
                     color: AppColors.spinachGreen,
                     child: ListView.separated(
                       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
@@ -319,7 +342,7 @@ class _HistoryTabState extends State<_HistoryTab> {
 }
 
 // ==========================================
-// TAB 3: STATISTIK & ANALITIK (Statistics Tab)
+// TAB 3: STATISTIK & ANALITIK (100% Real Data dari Hasil Latihan)
 // ==========================================
 class _StatisticsTab extends StatefulWidget {
   final UserModel user;
@@ -332,20 +355,43 @@ class _StatisticsTab extends StatefulWidget {
 class _StatisticsTabState extends State<_StatisticsTab> {
   final ApiService _apiService = ApiService();
   bool _isLoading = true;
-  Map<String, dynamic>? _stats;
+  bool _isWeekly = true; // Switcher: Mingguan vs Bulanan
+  List<Map<String, dynamic>> _allSessions = [];
+  int _syncedServerCount = 0;
+  int _localUnsyncedCount = 0;
 
   @override
   void initState() {
     super.initState();
+    WorkoutAnalyticsService.revision.addListener(_onDataRevisionChanged);
     _loadStats();
   }
 
-  Future<void> _loadStats() async {
-    setState(() => _isLoading = true);
-    final data = await _apiService.getStatistics();
+  @override
+  void dispose() {
+    WorkoutAnalyticsService.revision.removeListener(_onDataRevisionChanged);
+    super.dispose();
+  }
+
+  void _onDataRevisionChanged() {
+    if (mounted) {
+      _loadStats(silent: true);
+    }
+  }
+
+  Future<void> _loadStats({bool silent = false}) async {
+    if (!silent) {
+      setState(() => _isLoading = true);
+    }
+    final merged = await WorkoutAnalyticsService.getMergedSessions(
+      userId: widget.user.id,
+      apiService: _apiService,
+    );
     if (mounted) {
       setState(() {
-        _stats = data;
+        _allSessions = merged.sessions;
+        _syncedServerCount = merged.serverCount;
+        _localUnsyncedCount = merged.localUnsyncedCount;
         _isLoading = false;
       });
     }
@@ -353,184 +399,749 @@ class _StatisticsTabState extends State<_StatisticsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final totalSessions = _stats?['total_sessions'] ?? 0;
-    final totalValidReps = _stats?['total_valid_reps'] ?? 0;
-    final avgAccuracy = double.tryParse(_stats?['average_accuracy']?.toString() ?? '0') ?? 0.0;
-    final totalCalories = double.tryParse(_stats?['total_calories_burned']?.toString() ?? '0') ?? 0.0;
+    final summary = WorkoutAnalyticsService.computeSummary(
+      sessions: _allSessions,
+      isWeekly: _isWeekly,
+      syncedServerCount: _syncedServerCount,
+      localUnsyncedCount: _localUnsyncedCount,
+    );
 
     return Scaffold(
       backgroundColor: AppColors.charcoalBg,
       appBar: AppBar(
         backgroundColor: AppColors.charcoalSurface,
         elevation: 0,
+        centerTitle: false,
         title: Text(
           'Statistik & Analitik',
-          style: AppTypography.heading(fontSize: 19),
+          style: AppTypography.heading(fontSize: 20),
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh, color: AppColors.spinachGreenLight),
-            onPressed: _loadStats,
+            icon: const Icon(Icons.refresh_rounded, color: AppColors.spinachGreenLight),
+            onPressed: () => _loadStats(),
           ),
         ],
       ),
       body: SafeArea(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator(color: AppColors.spinachGreen))
-            : SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Kartu Rata-rata Akurasi Postur
-                    Container(
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: AppColors.charcoalSurface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppColors.spinachGreen.withOpacity(0.5)),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            'RATA-RATA FORM ACCURACY SCORE',
-                            style: AppTypography.roboto(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textMuted,
-                              letterSpacing: 1.2,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '${avgAccuracy.toStringAsFixed(1)}%',
-                            style: AppTypography.bebasNeue(
-                              fontSize: 64,
-                              color: AppColors.spinachGreenLight,
-                            ),
-                          ),
-                          Text(
-                            'Evaluasi stabilitas sudut siku dan ayunan torso secara kumulatif',
-                            textAlign: TextAlign.center,
-                            style: AppTypography.roboto(fontSize: 11, color: AppColors.textDim),
-                          ),
-                        ],
-                      ),
-                    ),
+            : RefreshIndicator(
+                onRefresh: () => _loadStats(silent: true),
+                color: AppColors.spinachGreen,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // ==========================================
+                      // 1. SEGMENTED SWITCHER: MINGGUAN | BULANAN
+                      // ==========================================
+                      _buildSegmentedSwitcher(),
 
-                    const SizedBox(height: 20),
+                      const SizedBox(height: 18),
 
-                    // Grid 3 Kartu Metrik
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildMetricCard(
-                            label: 'TOTAL SESI',
-                            value: '$totalSessions Sesi',
-                            icon: Icons.fitness_center_rounded,
-                            iconColor: AppColors.spinachGreenLight,
-                          ),
+                      // ==========================================
+                      // 2. KARTU UTAMA: TOTAL REPETISI & SPLINE CHART (REAL DATA)
+                      // ==========================================
+                      _buildTotalRepetitionsCard(summary),
+
+                      const SizedBox(height: 16),
+
+                      // ==========================================
+                      // 3. BARIS 3 KARTU METRIK RINGKAS (REAL DATA)
+                      // ==========================================
+                      _buildThreeMetricsRow(summary),
+
+                      const SizedBox(height: 16),
+
+                      // ==========================================
+                      // 4. KARTU BAR KONSISTENSI HARIAN / MINGGUAN (REAL DATA)
+                      // ==========================================
+                      _buildConsistencyBarCard(summary),
+
+                      const SizedBox(height: 22),
+
+                      // ==========================================
+                      // 5. TABEL PERFORMA 2 SESI TERAKHIR (REAL DATA)
+                      // ==========================================
+                      _buildSessionComparisonTable(summary),
+
+                      const SizedBox(height: 20),
+
+                      // Kemitraan Popeye Gym Subang & Info Sumber Data
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.charcoalSurface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.charcoalBorder),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _buildMetricCard(
-                            label: 'REPETISI SAH',
-                            value: '$totalValidReps Reps',
-                            icon: Icons.check_circle_outline,
-                            iconColor: AppColors.spinachGreenLight,
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    _buildMetricCard(
-                      label: 'TOTAL PENGELUARAN ENERGI (MET)',
-                      value: '${totalCalories.toStringAsFixed(1)} kkal Terbakar',
-                      icon: Icons.local_fire_department_rounded,
-                      iconColor: Colors.orangeAccent,
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // Kemitraan Popeye Gym
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: AppColors.charcoalSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.charcoalBorder),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.verified_rounded, color: AppColors.spinachGreenLight, size: 28),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'POPEYE GYM SUBANG STANDARD',
-                                  style: AppTypography.bebasNeue(fontSize: 16, letterSpacing: 1.0),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Data divalidasi dengan standar biomekanika bicep curl & shoulder press instruktur mitra.',
-                                  style: AppTypography.roboto(fontSize: 11, color: AppColors.textMuted),
-                                ),
-                              ],
+                        child: Row(
+                          children: [
+                            const Icon(Icons.verified_rounded, color: AppColors.spinachGreenLight, size: 22),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                summary.hasAnyWorkoutData
+                                    ? 'Dihitung otomatis dari ${summary.totalSessionsAllTime} sesi latihan Anda (${summary.syncedServerCount} server • ${summary.localUnsyncedCount} lokal).'
+                                    : 'Mulai sesi latihan pertama Anda untuk menghasilkan grafik progres dan evaluasi biomekanika real-time.',
+                                style: AppTypography.roboto(fontSize: 11, color: AppColors.textDim),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+
+                      const SizedBox(height: 24),
+                    ],
+                  ),
                 ),
               ),
       ),
     );
   }
 
-  Widget _buildMetricCard({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color iconColor,
-  }) {
+  // ==========================================
+  // 1. SEGMENTED SWITCHER (Weekly / Monthly)
+  // ==========================================
+  Widget _buildSegmentedSwitcher() {
     return Container(
-      padding: const EdgeInsets.all(16),
+      height: 44,
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: AppColors.charcoalSurface,
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.charcoalBorder),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _isWeekly = true),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: _isWeekly ? AppColors.charcoalElevated : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  border: _isWeekly ? Border.all(color: AppColors.spinachGreen.withOpacity(0.5)) : null,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'Mingguan',
+                  style: AppTypography.roboto(
+                    fontSize: 13,
+                    fontWeight: _isWeekly ? FontWeight.bold : FontWeight.w500,
+                    color: _isWeekly ? AppColors.spinachGreenLight : AppColors.textDim,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _isWeekly = false),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: !_isWeekly ? AppColors.charcoalElevated : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  border: !_isWeekly ? Border.all(color: AppColors.spinachGreen.withOpacity(0.5)) : null,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'Bulanan',
+                  style: AppTypography.roboto(
+                    fontSize: 13,
+                    fontWeight: !_isWeekly ? FontWeight.bold : FontWeight.w500,
+                    color: !_isWeekly ? AppColors.spinachGreenLight : AppColors.textDim,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // 2. KARTU TOTAL REPETISI & SPLINE CHART (REAL DATA)
+  // ==========================================
+  Widget _buildTotalRepetitionsCard(WorkoutAnalyticsSummary summary) {
+    final bool isNegative = summary.isRepsTrendNegative;
+    final Color trendBg = isNegative ? AppColors.warningRedBg : AppColors.spinachGreenBg;
+    final Color trendBorder = isNegative
+        ? AppColors.warningRed.withOpacity(0.45)
+        : AppColors.spinachGreen.withOpacity(0.4);
+    final Color trendText = isNegative ? AppColors.warningRedLight : AppColors.spinachGreenLight;
+
+    final String subtitleText = !summary.hasPeriodData
+        ? (_isWeekly ? 'Belum ada sesi minggu ini' : 'Belum ada sesi 4 minggu terakhir')
+        : (_isWeekly
+            ? 'vs. minggu sebelumnya • ${summary.periodSessions} sesi minggu ini'
+            : 'vs. bulan sebelumnya • ${summary.periodSessions} sesi 4 minggu terakhir');
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.charcoalSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.charcoalBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'TOTAL REPETISI SAH',
+            style: AppTypography.roboto(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textDim,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                '${summary.periodValidReps}',
+                style: AppTypography.bebasNeue(
+                  fontSize: 48,
+                  color: AppColors.textWhite,
+                  letterSpacing: 1.0,
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (summary.hasPeriodData)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: trendBg,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: trendBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isNegative ? Icons.south_east_rounded : Icons.arrow_outward_rounded,
+                        size: 12,
+                        color: trendText,
+                      ),
+                      const SizedBox(width: 2),
+                      Text(
+                        summary.repsTrendLabel,
+                        style: AppTypography.roboto(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: trendText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          Text(
+            subtitleText,
+            style: AppTypography.roboto(fontSize: 12, color: AppColors.textDim),
+          ),
+          const SizedBox(height: 18),
+
+          // Area Grafik Kurva Bezier (Spline Chart)
+          SizedBox(
+            height: 170,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _SplineChartPainter(
+                dataPoints: summary.splinePoints,
+                xLabels: summary.xLabels,
+                maxY: summary.splineMaxY,
+                lineColor: AppColors.spinachGreenLight,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // 3. BARIS 3 KARTU METRIK RINGKAS (REAL DATA)
+  // ==========================================
+  Widget _buildThreeMetricsRow(WorkoutAnalyticsSummary summary) {
+    return Row(
+      children: [
+        Expanded(
+          child: _buildMiniMetricCard(
+            icon: Icons.calendar_today_outlined,
+            value: '${summary.periodSessions}',
+            unit: 'sesi',
+            label: 'Frekuensi',
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _buildMiniMetricCard(
+            icon: Icons.access_time_rounded,
+            value: summary.formattedDurationValue,
+            unit: summary.formattedDurationUnit,
+            label: 'Durasi aktif',
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _buildMiniMetricCard(
+            icon: Icons.center_focus_strong_outlined,
+            value: '${summary.periodAvgAccuracy.round()}',
+            unit: '%',
+            label: 'Konsistensi',
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMiniMetricCard({
+    required IconData icon,
+    required String value,
+    required String unit,
+    required String label,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      decoration: BoxDecoration(
+        color: AppColors.charcoalSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.charcoalBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: AppColors.spinachGreenLight, size: 20),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                value,
+                style: AppTypography.bebasNeue(
+                  fontSize: 26,
+                  color: AppColors.textWhite,
+                  letterSpacing: 0.5,
+                ),
+              ),
+              if (unit.isNotEmpty) ...[
+                const SizedBox(width: 3),
+                Text(
+                  unit,
+                  style: AppTypography.roboto(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: AppTypography.roboto(fontSize: 11, color: AppColors.textDim),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // 4. KARTU BAR KONSISTENSI HARIAN / MINGGUAN (REAL DATA)
+  // ==========================================
+  Widget _buildConsistencyBarCard(WorkoutAnalyticsSummary summary) {
+    final Color deltaColor = summary.isConsistencyDeltaNegative
+        ? AppColors.warningRedLight
+        : AppColors.spinachGreenLight;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.charcoalSurface,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.charcoalBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Icon(icon, size: 16, color: iconColor),
-              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  summary.hasPeriodData
+                      ? 'Lebih konsisten. Setiap sesi.'
+                      : 'Konsistensi Form Harian',
+                  style: AppTypography.roboto(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textWhite,
+                  ),
+                ),
+              ),
               Text(
-                label,
+                summary.consistencyDeltaLabel,
                 style: AppTypography.roboto(
-                  fontSize: 10,
+                  fontSize: 13,
                   fontWeight: FontWeight.bold,
-                  color: AppColors.textDim,
-                  letterSpacing: 0.8,
+                  color: summary.hasPeriodData ? deltaColor : AppColors.textDim,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: AppTypography.bebasNeue(fontSize: 24, color: AppColors.textWhite),
+          const SizedBox(height: 20),
+
+          // Deretan Bar Vertikal Akurasi Form
+          SizedBox(
+            height: 80,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: List.generate(summary.barFractions.length, (index) {
+                final fraction = summary.barFractions[index];
+                final hasData = summary.barHasData[index];
+                final isHighest = hasData && index == summary.highestBarIndex;
+
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Container(
+                      width: summary.isWeekly ? 32 : 52,
+                      height: 56 * fraction,
+                      decoration: BoxDecoration(
+                        color: !hasData
+                            ? AppColors.charcoalElevated
+                            : isHighest
+                                ? AppColors.spinachGreenLight
+                                : AppColors.spinachGreenDark.withOpacity(0.55),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      summary.barLabels[index],
+                      style: AppTypography.roboto(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: isHighest
+                            ? AppColors.textWhite
+                            : hasData
+                                ? AppColors.textMuted
+                                : AppColors.textDim,
+                      ),
+                    ),
+                  ],
+                );
+              }),
+            ),
           ),
         ],
       ),
     );
+  }
+
+  // ==========================================
+  // 5. TABEL PERFORMA 2 SESI TERAKHIR (REAL DATA)
+  // ==========================================
+  Widget _buildSessionComparisonTable(WorkoutAnalyticsSummary summary) {
+    final rows = summary.movementComparisons;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.charcoalSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.charcoalBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Performa 2 Sesi Terakhir',
+                style: AppTypography.heading(fontSize: 17),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.spinachGreenBg,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppColors.spinachGreen.withOpacity(0.4)),
+                ),
+                child: Text(
+                  'Konsistensi Form',
+                  style: AppTypography.roboto(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.spinachGreenLight,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          if (rows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Row(
+                children: [
+                  const Icon(Icons.insights_outlined, color: AppColors.textDim, size: 22),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Belum ada data sesi latihan. Selesaikan latihan pertama Anda untuk membandingkan konsistensi form per gerakan.',
+                      style: AppTypography.roboto(fontSize: 12, color: AppColors.textMuted, height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            // Header Tabel
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 4,
+                    child: Text(
+                      'Gerakan',
+                      style: AppTypography.roboto(fontSize: 11, color: AppColors.textDim, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      'Sebelum',
+                      textAlign: TextAlign.center,
+                      style: AppTypography.roboto(fontSize: 11, color: AppColors.textDim, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      'Terbaru',
+                      textAlign: TextAlign.center,
+                      style: AppTypography.roboto(fontSize: 11, color: AppColors.textDim, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      'Ubah',
+                      textAlign: TextAlign.right,
+                      style: AppTypography.roboto(fontSize: 11, color: AppColors.textDim, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(color: AppColors.charcoalBorder, height: 1),
+
+            // Baris-baris Data Gerakan Nyata
+            ...rows.map((row) {
+              final Color changeColor = row.isNegative
+                  ? AppColors.warningRedLight
+                  : row.isNeutral
+                      ? AppColors.textMuted
+                      : AppColors.spinachGreenLight;
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: Text(
+                        row.movementName,
+                        style: AppTypography.roboto(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textWhite),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        row.previousLabel,
+                        textAlign: TextAlign.center,
+                        style: AppTypography.roboto(fontSize: 13, color: AppColors.textMuted),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        row.latestLabel,
+                        textAlign: TextAlign.center,
+                        style: AppTypography.roboto(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.textWhite),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        row.changeLabel,
+                        textAlign: TextAlign.right,
+                        style: AppTypography.roboto(fontSize: 12, fontWeight: FontWeight.bold, color: changeColor),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ==========================================
+// PAINTER GRAFIK KURVA BEZIER (Spline Chart - Skala Y Dinamis)
+// ==========================================
+class _SplineChartPainter extends CustomPainter {
+  final List<double> dataPoints;
+  final List<String> xLabels;
+  final double maxY;
+  final Color lineColor;
+
+  _SplineChartPainter({
+    required this.dataPoints,
+    required this.xLabels,
+    required this.maxY,
+    required this.lineColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (dataPoints.isEmpty) return;
+
+    const double leftMargin = 32.0;
+    const double bottomMargin = 22.0;
+    final chartWidth = size.width - leftMargin;
+    final chartHeight = size.height - bottomMargin;
+    final double safeMaxY = maxY > 0 ? maxY : 10.0;
+
+    // 1. Gambar Garis Grid Horizontal Dinamis (0, maxY/2, maxY)
+    final gridPaint = Paint()
+      ..color = AppColors.charcoalBorder.withOpacity(0.7)
+      ..strokeWidth = 1.0;
+
+    final textStyle = AppTypography.roboto(
+      color: AppColors.textDim,
+      fontSize: 10,
+      fontWeight: FontWeight.w600,
+    );
+
+    final gridValues = [safeMaxY, safeMaxY / 2.0, 0.0];
+    for (final val in gridValues) {
+      final y = chartHeight - (val / safeMaxY) * chartHeight;
+      canvas.drawLine(Offset(leftMargin, y), Offset(size.width, y), gridPaint);
+
+      final tp = TextPainter(
+        text: TextSpan(text: '${val.round()}', style: textStyle),
+        textDirection: TextDirection.ltr,
+      );
+      tp.layout();
+      tp.paint(canvas, Offset(leftMargin - tp.width - 8, y - tp.height / 2));
+    }
+
+    // 2. Hitung Koordinat Titik Data
+    final points = <Offset>[];
+    final double stepX = dataPoints.length > 1 ? chartWidth / (dataPoints.length - 1) : 0.0;
+    int lastNonZeroIndex = -1;
+
+    for (int i = 0; i < dataPoints.length; i++) {
+      final x = leftMargin + i * stepX;
+      final normalizedY = (dataPoints[i] / safeMaxY).clamp(0.0, 1.0);
+      final y = chartHeight - normalizedY * chartHeight;
+      points.add(Offset(x, y));
+      if (dataPoints[i] > 0) {
+        lastNonZeroIndex = i;
+      }
+    }
+
+    // 3. Bangun Path Kurva Bezier (Cubic Spline)
+    final path = Path()..moveTo(points[0].dx, points[0].dy);
+    for (int i = 0; i < points.length - 1; i++) {
+      final p1 = points[i];
+      final p2 = points[i + 1];
+      final controlPoint1 = Offset(p1.dx + (p2.dx - p1.dx) / 2, p1.dy);
+      final controlPoint2 = Offset(p1.dx + (p2.dx - p1.dx) / 2, p2.dy);
+      path.cubicTo(
+        controlPoint1.dx,
+        controlPoint1.dy,
+        controlPoint2.dx,
+        controlPoint2.dy,
+        p2.dx,
+        p2.dy,
+      );
+    }
+
+    // 4. Gambar Gradien Isi di Bawah Kurva
+    final fillPath = Path.from(path)
+      ..lineTo(points.last.dx, chartHeight)
+      ..lineTo(points.first.dx, chartHeight)
+      ..close();
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          lineColor.withOpacity(0.25),
+          lineColor.withOpacity(0.0),
+        ],
+      ).createShader(Rect.fromLTWH(leftMargin, 0, chartWidth, chartHeight));
+
+    canvas.drawPath(fillPath, fillPaint);
+
+    // 5. Gambar Garis Kurva Bersinar
+    final linePaint = Paint()
+      ..color = lineColor
+      ..strokeWidth = 3.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawPath(path, linePaint);
+
+    // 6. Titik Glowing pada Hari/Minggu Aktif Terbaru (atau titik akhir jika kosong)
+    final highlightPoint = lastNonZeroIndex != -1 ? points[lastNonZeroIndex] : points.last;
+    final glowPaint = Paint()..color = lineColor.withOpacity(0.35);
+    canvas.drawCircle(highlightPoint, 9.0, glowPaint);
+    canvas.drawCircle(highlightPoint, 4.5, Paint()..color = Colors.white);
+    canvas.drawCircle(highlightPoint, 2.5, Paint()..color = lineColor);
+
+    // 7. Label Sumbu X di Bawah
+    for (int i = 0; i < xLabels.length && i < points.length; i++) {
+      final x = points[i].dx;
+      final labelTp = TextPainter(
+        text: TextSpan(text: xLabels[i], style: textStyle),
+        textDirection: TextDirection.ltr,
+      );
+      labelTp.layout();
+      labelTp.paint(canvas, Offset(x - labelTp.width / 2, chartHeight + 6));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SplineChartPainter oldDelegate) {
+    return oldDelegate.dataPoints != dataPoints ||
+        oldDelegate.lineColor != lineColor ||
+        oldDelegate.maxY != maxY ||
+        oldDelegate.xLabels != xLabels;
   }
 }
 
@@ -1115,8 +1726,11 @@ class _ProfileTabState extends State<_ProfileTab> {
     );
   }
 
-  // Dialog Ubah Data Fisik (Tinggi & Berat Badan)
+  // Dialog Ubah Data Fisik (Usia, Tinggi & Berat Badan)
   void _showEditPhysicalStatsDialog() {
+    final ageCtrl = TextEditingController(
+      text: widget.user.effectiveAge?.toString() ?? '22',
+    );
     final heightCtrl = TextEditingController(text: widget.user.heightCm?.toStringAsFixed(0) ?? '170');
     final weightCtrl = TextEditingController(text: widget.user.weightKg?.toStringAsFixed(0) ?? '68');
 
@@ -1127,122 +1741,228 @@ class _ProfileTabState extends State<_ProfileTab> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 24,
-          right: 24,
-          top: 20,
-          bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.charcoalBorder,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Perbarui Data Fisik',
-                  style: AppTypography.heading(fontSize: 18),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded, color: AppColors.textMuted),
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Parameter ini digunakan untuk kalkulasi akurat pembakaran kalori (formula MET).',
-              style: AppTypography.subhead(fontSize: 12),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildModalTextField(
-                    controller: heightCtrl,
-                    label: 'Tinggi Badan (cm)',
-                    icon: Icons.height_rounded,
-                    keyboardType: TextInputType.number,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: _buildModalTextField(
-                    controller: weightCtrl,
-                    label: 'Berat Badan (kg)',
-                    icon: Icons.monitor_weight_outlined,
-                    keyboardType: TextInputType.number,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              height: 46,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.spinachGreen,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () async {
-                  final h = double.tryParse(heightCtrl.text);
-                  final w = double.tryParse(weightCtrl.text);
-                  Navigator.pop(ctx);
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) {
+          final previewAge = int.tryParse(ageCtrl.text.trim());
+          final previewProfile = AgeWorkoutProfile.fromAge(previewAge);
 
-                  try {
-                    await _apiService.updateProfile({
-                      if (h != null) 'height_cm': h,
-                      if (w != null) 'weight_kg': w,
-                    });
-                    final updated = UserModel(
-                      id: widget.user.id,
-                      name: widget.user.name,
-                      email: widget.user.email,
-                      role: widget.user.role,
-                      avatar: widget.user.avatar,
-                      heightCm: h ?? widget.user.heightCm,
-                      weightKg: w ?? widget.user.weightKg,
-                    );
-                    widget.onUserUpdated(updated);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Data fisik berhasil diperbarui')),
-                    );
-                  } catch (e) {
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Error: $e')),
-                    );
-                  }
-                },
-                child: Text(
-                  'Simpan Perubahan',
-                  style: AppTypography.roboto(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 24,
+              right: 24,
+              top: 20,
+              bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.charcoalBorder,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-              ),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Perbarui Data Fisik',
+                      style: AppTypography.heading(fontSize: 18),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, color: AppColors.textMuted),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Usia menyesuaikan target repetisi & tempo latihan, sedangkan tinggi/berat digunakan untuk kalkulasi kalori MET.',
+                  style: AppTypography.subhead(fontSize: 12),
+                ),
+                const SizedBox(height: 16),
+
+                // Input Usia (Tahun) dengan update live pratinjau
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Usia (tahun)',
+                      style: AppTypography.roboto(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: ageCtrl,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setModalState(() {}),
+                      style: AppTypography.roboto(color: AppColors.textWhite, fontSize: 13),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.cake_outlined, color: AppColors.spinachGreenLight, size: 18),
+                        hintText: 'Contoh: 22',
+                        hintStyle: AppTypography.roboto(color: AppColors.textDim, fontSize: 13),
+                        filled: true,
+                        fillColor: AppColors.charcoalElevated,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: AppColors.charcoalBorder),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: AppColors.charcoalBorder),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: AppColors.spinachGreen, width: 1.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 10),
+
+                // Kartu Pratinjau Rekomendasi Berbasis Usia
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.spinachGreenBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.spinachGreen.withOpacity(0.45)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_awesome_rounded, color: AppColors.spinachGreenLight, size: 18),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${previewProfile.ageGroupLabel} • Rekomendasi ${previewProfile.recommendedReps} Reps',
+                              style: AppTypography.roboto(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.spinachGreenLight,
+                              ),
+                            ),
+                            Text(
+                              previewProfile.tempoGuide,
+                              style: AppTypography.roboto(
+                                fontSize: 10,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildModalTextField(
+                        controller: heightCtrl,
+                        label: 'Tinggi Badan (cm)',
+                        icon: Icons.height_rounded,
+                        keyboardType: TextInputType.number,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: _buildModalTextField(
+                        controller: weightCtrl,
+                        label: 'Berat Badan (kg)',
+                        icon: Icons.monitor_weight_outlined,
+                        keyboardType: TextInputType.number,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 22),
+                SizedBox(
+                  height: 46,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.spinachGreen,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final parsedAge = int.tryParse(ageCtrl.text.trim());
+                      final validAge = (parsedAge != null && parsedAge >= 10 && parsedAge <= 100)
+                          ? parsedAge
+                          : widget.user.effectiveAge;
+                      final birthDateStr = validAge != null
+                          ? UserModel.birthDateFromAge(validAge)
+                          : widget.user.birthDate;
+                      final h = double.tryParse(heightCtrl.text);
+                      final w = double.tryParse(weightCtrl.text);
+                      Navigator.pop(ctx);
+
+                      final updated = widget.user.copyWith(
+                        age: validAge,
+                        birthDate: birthDateStr,
+                        heightCm: h ?? widget.user.heightCm,
+                        weightKg: w ?? widget.user.weightKg,
+                      );
+
+                      // Simpan lokal dulu agar perubahan usia langsung aktif meski backend sedang offline
+                      await _authService.saveUserLocally(updated);
+                      widget.onUserUpdated(updated);
+
+                      try {
+                        await _apiService.updateProfile({
+                          if (birthDateStr != null) 'birth_date': birthDateStr,
+                          if (h != null) 'height_cm': h,
+                          if (w != null) 'weight_kg': w,
+                        });
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            backgroundColor: AppColors.spinachGreenDark,
+                            content: Text('Data fisik & profil usia berhasil diperbarui'),
+                          ),
+                        );
+                      } catch (_) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            backgroundColor: AppColors.charcoalElevated,
+                            content: Text('Profil usia tersimpan di perangkat (sinkron server saat online)'),
+                          ),
+                        );
+                      }
+                    },
+                    child: Text(
+                      'Simpan Perubahan',
+                      style: AppTypography.roboto(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -1434,8 +2154,9 @@ class _ProfileTabState extends State<_ProfileTab> {
                     const Divider(color: AppColors.charcoalBorder, height: 1, indent: 56),
                     _buildSettingsTile(
                       icon: Icons.monitor_weight_outlined,
-                      title: 'Data Fisik Pengguna',
-                      subtitle: '${user.heightCm?.toStringAsFixed(0) ?? "170"} cm • ${user.weightKg?.toStringAsFixed(0) ?? "68"} kg (Estimasi Kalori MET)',
+                      title: 'Data Fisik & Usia',
+                      subtitle:
+                          '${user.effectiveAge != null ? "${user.effectiveAge} th" : "Usia belum diatur"} • ${user.heightCm?.toStringAsFixed(0) ?? "170"} cm • ${user.weightKg?.toStringAsFixed(0) ?? "68"} kg',
                       onTap: _showEditPhysicalStatsDialog,
                     ),
                     const Divider(color: AppColors.charcoalBorder, height: 1, indent: 56),

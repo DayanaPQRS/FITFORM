@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/user_model.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/fitform_logo.dart';
@@ -18,6 +19,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _confirmPasswordController = TextEditingController();
+  final TextEditingController _ageController = TextEditingController(text: '22');
   final TextEditingController _heightController = TextEditingController(text: '170');
   final TextEditingController _weightController = TextEditingController(text: '68');
 
@@ -33,6 +35,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _ageController.dispose();
     _heightController.dispose();
     _weightController.dispose();
     super.dispose();
@@ -43,12 +46,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final email = _emailController.text.trim();
     final password = _passwordController.text;
     final confirmPassword = _confirmPasswordController.text;
+    final age = int.tryParse(_ageController.text.trim());
     final height = double.tryParse(_heightController.text.trim());
     final weight = double.tryParse(_weightController.text.trim());
 
     if (name.isEmpty || email.isEmpty || password.isEmpty || confirmPassword.isEmpty) {
       setState(() {
         _errorMessage = 'Semua field wajib diisi.';
+      });
+      return;
+    }
+
+    if (age == null || age < 10 || age > 100) {
+      setState(() {
+        _errorMessage = 'Masukkan usia yang valid (10 - 100 tahun).';
       });
       return;
     }
@@ -73,11 +84,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
     });
 
     try {
+      final birthDate = UserModel.birthDateFromAge(age);
       final user = await _authService.register(
         name: name,
         email: email,
         password: password,
         passwordConfirmation: confirmPassword,
+        birthDate: birthDate,
         heightCm: height,
         weightKg: weight,
         gender: _selectedGender,
@@ -244,9 +257,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                   const SizedBox(height: 18),
 
-                  // Section Header: Parameter Antropometri
+                  // Section Header: Parameter Antropometri & Usia
                   Text(
-                    'PROFIL FISIK (UNTUK ESTIMASI KALORI MET)',
+                    'PROFIL FISIK (PENYESUAIAN LATIHAN, TEMPO & KALORI)',
                     style: AppTypography.roboto(
                       fontSize: 10,
                       fontWeight: FontWeight.bold,
@@ -256,9 +269,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  // Row Tinggi & Berat Badan
+                  // Row Usia, Tinggi & Berat Badan
                   Row(
                     children: [
+                      Expanded(
+                        child: _buildTextField(
+                          controller: _ageController,
+                          label: 'Usia (th)',
+                          hint: '22',
+                          icon: Icons.cake_outlined,
+                          keyboardType: TextInputType.number,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: _buildTextField(
                           controller: _heightController,
@@ -268,7 +291,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           keyboardType: TextInputType.number,
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: _buildTextField(
                           controller: _weightController,

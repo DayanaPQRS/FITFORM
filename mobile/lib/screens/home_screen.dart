@@ -84,12 +84,13 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _startWorkout(ExerciseModel exercise) {
+  void _startWorkout(ExerciseModel exercise, {int? targetReps}) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => WorkoutScreen(
           exercise: exercise,
           user: widget.user,
+          targetReps: targetReps,
         ),
       ),
     );
@@ -155,6 +156,11 @@ class _HomeScreenState extends State<HomeScreen> {
   // DETAIL MODAL LATIHAN SEBELUM MEMULAI
   // ==========================================
   void _showExerciseDetailModal(ExerciseModel exercise) {
+    final ageProfile = widget.user.workoutProfile;
+    final adjustedMaxSway = ageProfile.adjustedMaxTorsoSway(exercise.maxTorsoSwayAngle);
+    int? selectedTargetReps = ageProfile.recommendedReps;
+    final List<int?> repOptions = const [8, 10, 12, 15, null];
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -162,17 +168,18 @@ class _HomeScreenState extends State<HomeScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.85,
-        minChildSize: 0.5,
-        maxChildSize: 0.95,
-        expand: false,
-        builder: (_, scrollSheetController) => SingleChildScrollView(
-          controller: scrollSheetController,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+      builder: (ctx) => StatefulBuilder(
+        builder: (modalContext, setModalState) => DraggableScrollableSheet(
+          initialChildSize: 0.88,
+          minChildSize: 0.55,
+          maxChildSize: 0.95,
+          expand: false,
+          builder: (_, scrollSheetController) => SingleChildScrollView(
+            controller: scrollSheetController,
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               // Handle Bar
               Center(
                 child: Container(
@@ -321,17 +328,139 @@ class _HomeScreenState extends State<HomeScreen> {
                     _buildModalParamRow(
                       icon: Icons.straighten_rounded,
                       title: 'Batas Ayunan Tubuh (Torso)',
-                      value: '≤ ${exercise.maxTorsoSwayAngle.toInt()}°',
-                      desc: 'Sensor IMU ESP32-S3 mendeteksi kestabilan ayunan badan',
+                      value: '≤ ${adjustedMaxSway.toInt()}°',
+                      desc: 'Disesuaikan untuk profil ${ageProfile.ageGroupLabel}',
                     ),
                     const Divider(color: AppColors.charcoalBorder, height: 20),
                     _buildModalParamRow(
-                      icon: Icons.repeat_rounded,
-                      title: 'Rekomendasi Set & Repetisi',
-                      value: '3 Set • 10-12 Reps',
-                      desc: 'Standar biomekanika instruktur Popeye Gym',
+                      icon: Icons.speed_rounded,
+                      title: 'Penyesuaian Tempo & Kecepatan',
+                      value: ageProfile.tempoShort,
+                      desc: ageProfile.tempoGuide,
                     ),
                   ],
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
+              // ==========================================
+              // PILIH TARGET REPETISI (BERBASIS REKOMENDASI USIA + OPSI BEBAS)
+              // ==========================================
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'PILIH TARGET REPETISI',
+                    style: AppTypography.roboto(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textDim,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppColors.spinachGreenBg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.spinachGreen.withOpacity(0.45)),
+                    ),
+                    child: Text(
+                      'Saran Usia: ${ageProfile.recommendedReps} Reps',
+                      style: AppTypography.roboto(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.spinachGreenLight,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: repOptions.map((option) {
+                  final bool isSelected = selectedTargetReps == option;
+                  final bool isRecommended = option == ageProfile.recommendedReps;
+                  final String label = option == null ? 'Bebas' : '$option';
+                  final String subLabel = option == null ? 'Tanpa batas' : 'Reps';
+
+                  return Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(right: option == repOptions.last ? 0 : 8),
+                      child: InkWell(
+                        onTap: () {
+                          setModalState(() {
+                            selectedTargetReps = option;
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(12),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? AppColors.spinachGreenBg
+                                : AppColors.charcoalElevated,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: isSelected
+                                  ? AppColors.spinachGreenLight
+                                  : isRecommended
+                                      ? AppColors.spinachGreen.withOpacity(0.45)
+                                      : AppColors.charcoalBorder,
+                              width: isSelected ? 1.8 : 1.0,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                label,
+                                style: option == null
+                                    ? AppTypography.roboto(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: isSelected
+                                            ? AppColors.spinachGreenLight
+                                            : AppColors.textWhite,
+                                      )
+                                    : AppTypography.bebasNeue(
+                                        fontSize: 22,
+                                        color: isSelected
+                                            ? AppColors.spinachGreenLight
+                                            : AppColors.textWhite,
+                                      ),
+                              ),
+                              Text(
+                                subLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.roboto(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w600,
+                                  color: isSelected
+                                      ? AppColors.spinachGreenLight
+                                      : AppColors.textDim,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                selectedTargetReps != null
+                    ? 'Sesi selesai otomatis setelah $selectedTargetReps repetisi SAH tercapai. ${ageProfile.coachingNote}'
+                    : 'Mode Bebas: latihan berlangsung hingga Anda menekan tombol Selesai Latihan.',
+                style: AppTypography.roboto(
+                  fontSize: 11,
+                  color: AppColors.textMuted,
+                  height: 1.4,
                 ),
               ),
 
@@ -349,10 +478,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 10),
               _buildStepRow(1, 'Posisikan kamera ponsel sejajar tubuh pada jarak 1.5 - 3 meter.'),
-              _buildStepRow(2, 'Pastikan Smart Dumbbell ESP32-S3 menyala dan terhubung Bluetooth.'),
-              _buildStepRow(3, 'Lakukan gerakan dengan tempo terkontrol (2 detik naik, 2 detik turun).'),
+              _buildStepRow(2, 'Pastikan Smart Dumbbell (FITFORM-Dumbbell) menyala dan terhubung BLE.'),
+              _buildStepRow(3, 'Ikuti tempo sesuai profil usia Anda: ${ageProfile.tempoGuide}.'),
 
-              const SizedBox(height: 28),
+              const SizedBox(height: 26),
 
               // Tombol Mulai Latihan Sekarang
               SizedBox(
@@ -361,7 +490,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ElevatedButton(
                   onPressed: () {
                     Navigator.pop(ctx);
-                    _startWorkout(exercise);
+                    _startWorkout(exercise, targetReps: selectedTargetReps);
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.spinachGreen,
@@ -377,7 +506,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       const Icon(Icons.play_arrow_rounded, size: 24),
                       const SizedBox(width: 8),
                       Text(
-                        'Mulai Sesi Latihan Sekarang',
+                        selectedTargetReps != null
+                            ? 'Mulai Latihan • Target $selectedTargetReps Reps'
+                            : 'Mulai Latihan • Mode Bebas',
                         style: AppTypography.roboto(
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
@@ -391,6 +522,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 16),
             ],
           ),
+        ),
         ),
       ),
     );

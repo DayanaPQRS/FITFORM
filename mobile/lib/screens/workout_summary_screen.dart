@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/repetition_telemetry.dart';
 import '../services/api_service.dart';
+import '../services/workout_analytics_service.dart';
 import '../services/workout_engine.dart';
 import '../theme/app_theme.dart';
 
@@ -17,6 +18,32 @@ class _WorkoutSummaryScreenState extends State<WorkoutSummaryScreen> {
   final ApiService _apiService = ApiService();
   bool _isSaving = false;
   bool _isSaved = false;
+  String? _localSessionId;
+
+  @override
+  void initState() {
+    super.initState();
+    _autoRecordLocalSession();
+  }
+
+  /// Catat sesi secara lokal segera saat latihan berakhir agar halaman Statistik & Riwayat
+  /// langsung terbarui meskipun pengguna belum mengunggah atau sedang offline.
+  Future<void> _autoRecordLocalSession() async {
+    if (widget.engine.totalReps <= 0 && widget.engine.durationSeconds < 3) {
+      return;
+    }
+    final userId = widget.engine.user?.id ?? 0;
+    final localId = await WorkoutAnalyticsService.saveLocalSession(
+      widget.engine,
+      userId: userId,
+      synced: false,
+    );
+    if (mounted) {
+      setState(() {
+        _localSessionId = localId;
+      });
+    }
+  }
 
   String _formatDuration(int totalSeconds) {
     final minutes = (totalSeconds ~/ 60).toString().padLeft(2, '0');
@@ -27,16 +54,37 @@ class _WorkoutSummaryScreenState extends State<WorkoutSummaryScreen> {
   Future<void> _handleSaveSession() async {
     if (_isSaving || _isSaved) return;
 
+    if (widget.engine.repetitions.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.warningRedDark,
+          content: Text(
+            'Minimal 1 repetisi diperlukan untuk sinkronisasi ke server Laravel.',
+            style: AppTypography.roboto(color: Colors.white),
+          ),
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _isSaving = true;
     });
 
     try {
-      final payload = widget.engine.toApiPayload(
-        notes: 'Sesi latihan mandiri via FITFORM Mobile (Fusi AIoT)',
-      );
+      final payload = widget.engine.toApiPayload();
 
-      final result = await _apiService.saveWorkoutSession(payload);
+      await _apiService.saveWorkoutSession(payload);
+
+      // Tandai sesi lokal sudah tersinkron agar Statistik & Riwayat tidak menampilkan duplikat
+      if (_localSessionId != null) {
+        await WorkoutAnalyticsService.markLocalSessionSynced(
+          userId: widget.engine.user?.id ?? 0,
+          localId: _localSessionId!,
+        );
+      } else {
+        WorkoutAnalyticsService.notifyDataChanged();
+      }
 
       if (!mounted) return;
       setState(() {

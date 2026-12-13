@@ -81,14 +81,14 @@ class ApiService {
   }
 
   /// Mengambil riwayat sesi latihan pengguna (GET /api/workout-sessions)
-  Future<List<Map<String, dynamic>>> getWorkoutSessions() async {
+  Future<List<Map<String, dynamic>>> getWorkoutSessions({int perPage = 100}) async {
     try {
       final baseUrl = await _authService.getBackendUrl();
       final token = await _authService.getToken();
       if (token == null) return [];
 
       final response = await http.get(
-        Uri.parse('$baseUrl/api/workout-sessions'),
+        Uri.parse('$baseUrl/api/workout-sessions?per_page=$perPage'),
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',

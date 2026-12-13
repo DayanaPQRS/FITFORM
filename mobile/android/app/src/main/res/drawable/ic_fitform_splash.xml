@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Lingkaran halus latar tengah (safe zone Android 12 Splash Icon) -->
+    <path
+        android:fillColor="#18181D"
+        android:pathData="M54,18 A36,36 0 1,1 53.99,18 Z" />
+
+    <!-- Cincin aksen Hijau Bayam tipis -->
+    <path
+        android:strokeColor="#43A047"
+        android:strokeWidth="1.8"
+        android:fillColor="#00000000"
+        android:pathData="M54,21 A33,33 0 1,1 53.99,21 Z" />
+
+    <!-- Batang tengah Dumbbell -->
+    <path
+        android:fillColor="#F4F4F6"
+        android:pathData="M36,51 L72,51 C73.1,51 74,51.9 74,53 L74,55 C74,56.1 73.1,57 72,57 L36,57 C34.9,57 34,56.1 34,55 L34,53 C34,51.9 34.9,51 36,51 Z" />
+
+    <!-- Pelat Beban Dalam Kiri -->
+    <path
+        android:fillColor="#66BB6A"
+        android:pathData="M34,40 L39,40 C40.1,40 41,40.9 41,42 L41,66 C41,67.1 40.1,68 39,68 L34,68 C32.9,68 32,67.1 32,66 L32,42 C32,40.9 32.9,40 34,40 Z" />
+
+    <!-- Pelat Beban Luar Kiri -->
+    <path
+        android:fillColor="#43A047"
+        android:pathData="M27,44 L31,44 C31.8,44 32.5,44.7 32.5,45.5 L32.5,62.5 C32.5,63.3 31.8,64 31,64 L27,64 C26.2,64 25.5,63.3 25.5,62.5 L25.5,45.5 C25.5,44.7 26.2,44 27,44 Z" />
+
+    <!-- Pelat Beban Dalam Kanan -->
+    <path
+        android:fillColor="#66BB6A"
+        android:pathData="M69,40 L74,40 C75.1,40 76,40.9 76,42 L76,66 C76,67.1 75.1,68 74,68 L69,68 C67.9,68 67,67.1 67,66 L67,42 C67,40.9 67.9,40 69,40 Z" />
+
+    <!-- Pelat Beban Luar Kanan -->
+    <path
+        android:fillColor="#43A047"
+        android:pathData="M77,44 L81,44 C81.8,44 82.5,44.7 82.5,45.5 L82.5,62.5 C82.5,63.3 81.8,64 81,64 L77,64 C76.2,64 75.5,63.3 75.5,62.5 L75.5,45.5 C75.5,44.7 76.2,44 77,44 Z" />
+</vector>

@@ -83,6 +83,11 @@ class AuthService {
     }
   }
 
+  /// Simpan pembaruan profil pengguna secara lokal agar usia/tinggi/berat tetap persisten
+  Future<void> saveUserLocally(UserModel user) async {
+    await _storage.write(key: _keyUser, value: jsonEncode(user.toJson()));
+  }
+
   /// Helper PKCE: Generate code_verifier acak
   String _generateCodeVerifier() {
     final random = Random.secure();
@@ -279,6 +284,7 @@ class AuthService {
     required String email,
     required String password,
     required String passwordConfirmation,
+    String? birthDate,
     double? heightCm,
     double? weightKg,
     String? gender,
@@ -290,6 +296,7 @@ class AuthService {
       'email': email,
       'password': password,
       'password_confirmation': passwordConfirmation,
+      if (birthDate != null) 'birth_date': birthDate,
       if (heightCm != null) 'height_cm': heightCm,
       if (weightKg != null) 'weight_kg': weightKg,
       if (gender != null) 'gender': gender,
